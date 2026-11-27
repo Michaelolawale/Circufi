@@ -1,6 +1,6 @@
 {
   "name": "@circufi/backend",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "CircuFi backend - REST API for rotating-savings circles, trust scoring and AI assistant",
   "main": "dist/index.js",
   "scripts": {

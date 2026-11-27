@@ -179,3 +179,16 @@ export interface PaginatedResponse<T> {
   limit: number;
   offset: number;
 }
+
+// One-time-password challenge (stored hashed, one per phone number)
+export interface OtpChallenge {
+  codeHash: string;
+  salt: string;
+  purpose: 'register' | 'login';
+  expiresAt: number;
+  attempts: number;
+  lastSentAt: number;
+  sendWindowStart: number;
+  sendCount: number;
+  delivery: 'sms' | 'test';
+}

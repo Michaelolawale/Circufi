@@ -1,15 +1,20 @@
 /**
  * Authentication routes
- * POST /auth/register
- * POST /auth/verify
- * POST /auth/resend
+ * POST /auth/register   create (or resume) an account and send the first code
+ * POST /auth/login      send a login code to an existing account
+ * POST /auth/verify     check a code and return a JWT
+ * POST /auth/resend     alias of /login, kept for older clients
  */
 
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { authService } from '../services/authService';
 import { firebaseService } from '../services/firebaseService';
-import { ApiError } from '../middleware/errorHandler';
+import { rateLimit } from '../middleware/rateLimit';
+
+// Per-IP guard on top of the per-number OTP limits stored in the database
+const otpLimiter = rateLimit({ name: 'auth-otp', windowMs: 15 * 60 * 1000, max: 30 });
+const verifyLimiter = rateLimit({ name: 'auth-verify', windowMs: 15 * 60 * 1000, max: 60 });
 
 const router = Router();
 
@@ -33,7 +38,7 @@ const resendSchema = z.object({
  * POST /auth/register
  * Register a new user with phone number
  */
-router.post('/register', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/register', otpLimiter, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const body = registerSchema.parse(req.body);
 
@@ -44,7 +49,10 @@ router.post('/register', async (req: Request, res: Response, next: NextFunction)
       data: {
         userId: result.userId,
         verificationRequired: result.verificationRequired,
-        message: 'User registered. Verification code sent to phone.',
+        resumed: result.resumed,
+        message: result.resumed
+          ? 'Registration resumed. A new verification code was sent to your phone.'
+          : 'User registered. Verification code sent to phone.',
       },
     });
   } catch (error) {
@@ -67,7 +75,7 @@ router.post('/register', async (req: Request, res: Response, next: NextFunction)
  * POST /auth/verify
  * Verify phone number with OTP code
  */
-router.post('/verify', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/verify', verifyLimiter, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const body = verifySchema.parse(req.body);
 
@@ -103,15 +111,18 @@ router.post('/verify', async (req: Request, res: Response, next: NextFunction) =
   }
 });
 
+router.post('/resend', otpLimiter, sendLoginCode);
+router.post('/login', otpLimiter, sendLoginCode);
+
 /**
- * POST /auth/resend
- * Resend verification code
+ * POST /auth/login  (and /auth/resend)
+ * Send a one-time code to an existing account
  */
-router.post('/resend', async (req: Request, res: Response, next: NextFunction) => {
+async function sendLoginCode(req: Request, res: Response, next: NextFunction) {
   try {
     const body = resendSchema.parse(req.body);
 
-    await authService.resendVerificationCode(body.phoneNumber);
+    await authService.requestLoginCode(body.phoneNumber);
 
     return res.status(200).json({
       success: true,
@@ -133,6 +144,6 @@ router.post('/resend', async (req: Request, res: Response, next: NextFunction) =
 
     return next(error);
   }
-});
+}
 
 export default router;

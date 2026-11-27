@@ -3,7 +3,7 @@
  * without Firebase credentials or network access. It mirrors the public API of
  * src/services/firebaseService.ts (including the "empty arrays come back as []" normalisation).
  */
-import { User, Group, Contribution, ReputationEvent, ChatSession, Notification } from '../../src/types';
+import { User, Group, Contribution, ReputationEvent, ChatSession, Notification, OtpChallenge } from '../../src/types';
 
 const clone = <T>(v: T): T => (v === undefined || v === null ? v : JSON.parse(JSON.stringify(v)));
 
@@ -14,6 +14,8 @@ export class InMemoryFirebase {
   reputationEvents = new Map<string, ReputationEvent[]>();
   chatSessions = new Map<string, Map<string, ChatSession>>();
   notifications = new Map<string, Map<string, Notification>>();
+  otpChallenges = new Map<string, OtpChallenge>();
+  phoneIndex = new Map<string, string>();
 
   reset() {
     this.users.clear();
@@ -22,6 +24,8 @@ export class InMemoryFirebase {
     this.reputationEvents.clear();
     this.chatSessions.clear();
     this.notifications.clear();
+    this.otpChallenges.clear();
+    this.phoneIndex.clear();
   }
 
   // users
@@ -108,5 +112,16 @@ export class InMemoryFirebase {
   }
   async markAllNotificationsAsRead(userId: string) {
     this.notifications.get(userId)?.forEach((n) => { n.read = true; });
+  }
+
+  // otp challenges + phone claims
+  async getOtpChallenge(phone: string) { return clone(this.otpChallenges.get(phone) ?? null); }
+  async saveOtpChallenge(phone: string, c: OtpChallenge) { this.otpChallenges.set(phone, clone(c)); }
+  async deleteOtpChallenge(phone: string) { this.otpChallenges.delete(phone); }
+  async claimPhone(phone: string, userId: string) {
+    const owner = this.phoneIndex.get(phone);
+    if (owner) return owner;
+    this.phoneIndex.set(phone, userId);
+    return userId;
   }
 }

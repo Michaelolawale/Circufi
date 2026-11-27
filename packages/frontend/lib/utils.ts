@@ -74,3 +74,27 @@ export const toPercent = (value: number, total: number): number =>
 /* ─── Phone numbers (E.164, as required by the API) ─── */
 /** Nigeria: +234 + 10 digits, Cameroon: +237 + 9 digits */
 export const isValidPhone = (phone: string): boolean => /^(\+234\d{10}|\+237\d{9})$/.test(phone)
+
+
+/* ─── API errors ─────────────────────────── */
+export interface ApiErrorInfo {
+    message: string
+    code?: string
+    /** seconds to wait before retrying (OTP rate limits) */
+    retryAfter?: number
+}
+
+/** Extracts a readable message (and machine code) from an Axios error. */
+export const parseApiError = (err: unknown, fallback: string): ApiErrorInfo => {
+    const ax = err as {
+        code?: string
+        message?: string
+        response?: { data?: { error?: { message?: string; code?: string; retryAfterSeconds?: number } } }
+    }
+    const e = ax?.response?.data?.error
+    if (e?.message) return { message: e.message, code: e.code, retryAfter: e.retryAfterSeconds }
+    if (ax?.code === 'ECONNABORTED' || ax?.message === 'Network Error') {
+        return { message: 'Cannot reach the server. Check your connection and try again.', code: 'NETWORK' }
+    }
+    return { message: fallback }
+}

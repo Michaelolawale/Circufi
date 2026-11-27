@@ -145,6 +145,15 @@ export function OTPInput({ value, onChange, length = 6 }: OTPInputProps) {
         }
     }
 
+    // Pasting (or SMS auto-fill) a whole code fills every box
+    const handlePaste = (e: React.ClipboardEvent) => {
+        const digits = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, length)
+        if (!digits) return
+        e.preventDefault()
+        onChange(Array.from({ length }, (_, i) => digits[i] || ''))
+        document.getElementById(`otp-${Math.min(digits.length, length - 1)}`)?.focus()
+    }
+
     return (
         <div className="flex gap-2 justify-center">
             {Array.from({ length }).map((_, i) => (
@@ -157,6 +166,8 @@ export function OTPInput({ value, onChange, length = 6 }: OTPInputProps) {
                     value={value[i] || ''}
                     onChange={e => handleChange(e.target.value, i)}
                     onKeyDown={e => handleKeyDown(e, i)}
+                    onPaste={handlePaste}
+                    autoComplete={i === 0 ? 'one-time-code' : 'off'}
                     className={clsx(
                         'w-11 h-[52px] text-center text-xl font-semibold',
                         'border border-[#E8EAF0] rounded-lg bg-white text-navy',

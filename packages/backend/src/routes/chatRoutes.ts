@@ -9,7 +9,7 @@ import { Router, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { AuthRequest, authMiddleware } from '../middleware/auth';
 import { firebaseService } from '../services/firebaseService';
-import { ollamaAIService } from '../services/ollamaAIService';
+import { aiService, AiServiceError } from '../services/aiService';
 
 const router = Router();
 
@@ -58,17 +58,24 @@ router.post('/message', authMiddleware, async (req: AuthRequest, res: Response, 
 
     try {
       if (body.sessionId) {
-        session = await ollamaAIService.continueChat(userId, body.sessionId, body.message);
+        session = await aiService.continueChat(userId, body.sessionId, body.message);
       } else {
-        session = await ollamaAIService.chat(userId, body.groupId, body.message);
+        session = await aiService.chat(userId, body.groupId, body.message);
       }
     } catch (error) {
-      console.error('AI Service Error:', error);
+      // aiService already logged the provider-level cause (status code, hint) as `ai.failed`
+      if (!(error instanceof AiServiceError)) {
+        // Session / context errors (SESSION_NOT_FOUND, USER_OR_GROUP_NOT_FOUND...) keep their own status codes
+        return next(error);
+      }
+      const notConfigured = error.code === 'AI_NOT_CONFIGURED';
       return res.status(503).json({
         success: false,
         error: {
-          code: 'AI_SERVICE_ERROR',
-          message: 'AI service is unavailable. Please check if Ollama is running.',
+          code: error.code,
+          message: notConfigured
+            ? 'The AI assistant is not configured on this server.'
+            : 'The AI assistant is temporarily unavailable. Please try again in a moment.',
           statusCode: 503,
         },
       });
@@ -168,40 +175,27 @@ router.get('/sessions/:sessionId', authMiddleware, async (req: AuthRequest, res:
 
 /**
  * GET /chat/health
- * Check if Ollama AI service is available
+ * Check the configured AI provider (OpenAI or Ollama)
  */
-router.get('/health', async (req: AuthRequest, res: Response, next: NextFunction) => {
-  try {
-    const isHealthy = await ollamaAIService.healthCheck();
+router.get('/health', async (req: AuthRequest, res: Response) => {
+  const info = aiService.describe();
+  const result = await aiService.healthCheck();
 
-    if (isHealthy) {
-      res.status(200).json({
-        success: true,
-        data: {
-          status: 'healthy',
-          message: 'Ollama AI service is available',
-        },
-      });
-    } else {
-      res.status(503).json({
-        success: false,
-        error: {
-          code: 'AI_SERVICE_UNAVAILABLE',
-          message: 'Ollama AI service is not available',
-          statusCode: 503,
-        },
-      });
-    }
-  } catch (error) {
-    res.status(503).json({
-      success: false,
-      error: {
-        code: 'AI_SERVICE_ERROR',
-        message: 'Error checking AI service health',
-        statusCode: 503,
-      },
+  if (result.ok) {
+    return res.status(200).json({
+      success: true,
+      data: { status: 'healthy', provider: info.provider, model: info.model },
     });
   }
+  return res.status(503).json({
+    success: false,
+    error: {
+      code: result.provider === 'none' ? 'AI_NOT_CONFIGURED' : 'AI_SERVICE_UNAVAILABLE',
+      message: result.provider === 'none' ? 'No AI provider is configured' : `AI provider "${result.provider}" is not reachable`,
+      detail: result.detail,
+      statusCode: 503,
+    },
+  });
 });
 
 export default router;

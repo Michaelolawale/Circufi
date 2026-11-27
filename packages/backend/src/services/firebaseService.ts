@@ -3,7 +3,11 @@
  */
 
 import * as admin from 'firebase-admin';
-import { User, Group, Contribution, ReputationEvent, ChatSession, Notification } from '../types';
+import { createHash } from 'crypto';
+import { User, Group, Contribution, ReputationEvent, ChatSession, Notification, OtpChallenge } from '../types';
+
+/** Firebase keys cannot contain . # $ [ ] / so phone numbers are stored under a hash. */
+export const phoneKey = (phone: string): string => createHash('sha256').update(phone).digest('hex').slice(0, 40);
 
 /**
  * Firebase Realtime Database does not store empty arrays, so `[]` comes back as
@@ -218,6 +222,31 @@ class FirebaseService {
     if (Object.keys(updates).length > 0) {
       await this.db.ref().update(updates);
     }
+  }
+
+  // ========== OTP CHALLENGES (persistent, survives restarts and redeploys) ==========
+  async getOtpChallenge(phone: string): Promise<OtpChallenge | null> {
+    const snapshot = await this.db.ref(`otpChallenges/${phoneKey(phone)}`).get();
+    return snapshot.val();
+  }
+
+  async saveOtpChallenge(phone: string, challenge: OtpChallenge): Promise<void> {
+    await this.db.ref(`otpChallenges/${phoneKey(phone)}`).set(challenge);
+  }
+
+  async deleteOtpChallenge(phone: string): Promise<void> {
+    await this.db.ref(`otpChallenges/${phoneKey(phone)}`).remove();
+  }
+
+  /**
+   * Atomically reserve a phone number for a user id. Returns the id that owns the number:
+   * `userId` when the claim succeeded, or the id of whoever got there first.
+   * Prevents two simultaneous registrations (double click, retry) from creating two accounts.
+   */
+  async claimPhone(phone: string, userId: string): Promise<string> {
+    const ref = this.db.ref(`phoneIndex/${phoneKey(phone)}`);
+    const result = await ref.transaction((current: string | null) => (current ? undefined : userId));
+    return result.committed ? userId : (result.snapshot.val() as string);
   }
 
   // ========== BATCH OPERATIONS ==========

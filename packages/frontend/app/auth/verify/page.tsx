@@ -4,6 +4,8 @@ import { useState, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import api from '@/lib/api'
 import { useAuthStore } from '@/stores/authStore'
+import { parseApiError } from '@/lib/utils'
+import { useCooldown } from '@/lib/useCooldown'
 
 export default function VerifyPage() {
   // useSearchParams() needs a Suspense boundary so the page can be prerendered
@@ -25,6 +27,10 @@ function VerifyForm() {
   const [error, setError] = useState('')
   const [resendLoading, setResendLoading] = useState(false)
   const [resendSuccess, setResendSuccess] = useState(false)
+  const cooldown = useCooldown()
+
+  // A code was just sent by the sign-up step
+  useEffect(() => { cooldown.start(60) }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!phoneNumber) {
@@ -48,8 +54,8 @@ function VerifyForm() {
         login(token, user)
         router.push('/dashboard')
       }
-    } catch (err: any) {
-      setError(err.response?.data?.error?.message || 'Verification failed')
+    } catch (err) {
+      setError(parseApiError(err, 'Verification failed').message)
     } finally {
       setLoading(false)
     }
@@ -61,11 +67,15 @@ function VerifyForm() {
     setError('')
 
     try {
-      await api.post('/v1/auth/resend', { phoneNumber })
+      await api.post('/v1/auth/login', { phoneNumber })
       setResendSuccess(true)
+      setCode('')
+      cooldown.start(60)
       setTimeout(() => setResendSuccess(false), 3000)
-    } catch (err: any) {
-      setError(err.response?.data?.error?.message || 'Failed to resend code')
+    } catch (err) {
+      const info = parseApiError(err, 'Failed to resend the code')
+      setError(info.message)
+      if (info.retryAfter) cooldown.start(info.retryAfter)
     } finally {
       setResendLoading(false)
     }
@@ -94,7 +104,7 @@ function VerifyForm() {
 
           {resendSuccess && (
             <div className="rounded-md bg-green-50 p-4">
-              <p className="text-sm text-green-800">Code resent successfully!</p>
+              <p className="text-sm text-green-800">A new code was sent.</p>
             </div>
           )}
 
@@ -132,10 +142,10 @@ function VerifyForm() {
             <button
               type="button"
               onClick={handleResend}
-              disabled={resendLoading}
+              disabled={resendLoading || cooldown.active}
               className="text-sm text-blue-600 hover:text-blue-500 disabled:opacity-50"
             >
-              {resendLoading ? 'Sending...' : "Didn't receive code? Resend"}
+              {resendLoading ? 'Sending...' : cooldown.active ? `Resend code in ${cooldown.left}s` : "Didn't receive code? Resend"}
             </button>
           </div>
 

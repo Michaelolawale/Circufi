@@ -6,6 +6,10 @@ import express, { Express, Request, Response } from 'express';
 import cors from 'cors';
 import 'dotenv/config';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
+import { requestLogger } from './middleware/requestLogger';
+import { getAppEnv, getTestOtpConfig, config } from './config';
+import { smsStatus } from './services/smsService';
+import { aiService } from './services/aiService';
 import authRoutes from './routes/authRoutes';
 import userRoutes from './routes/userRoutes';
 import groupRoutes from './routes/groupRoutes';
@@ -16,7 +20,11 @@ import notificationRoutes from './routes/notificationRoutes';
 
 const app: Express = express();
 
+// Render (and most PaaS) terminate TLS in a proxy: trust it so req.ip is the real client address
+app.set('trust proxy', 1);
+
 // Middleware
+app.use(requestLogger);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -30,12 +38,21 @@ app.use(
 
 // Health check endpoint
 app.get('/health', (req: Request, res: Response) => {
+  const sms = smsStatus();
+  const testOtp = getTestOtpConfig();
   res.status(200).json({
     success: true,
     data: {
       message: 'Server is running',
       timestamp: new Date().toISOString(),
-      version: '1.0.0',
+      version: config.version(),
+      environment: getAppEnv(),
+      // Non-secret deployment diagnostics: lets you confirm the OTP and AI setup of a deployed instance
+      services: {
+        sms: { provider: sms.provider, configured: sms.configured, note: sms.note },
+        testOtp: { active: testOtp.active, restrictedToAllowList: testOtp.phones.length > 0, refused: testOtp.refusedReason },
+        ai: aiService.describe(),
+      },
     },
   });
 });
@@ -45,7 +62,7 @@ app.get('/api/version', (req: Request, res: Response) => {
   res.status(200).json({
     success: true,
     data: {
-      version: '1.0.0',
+      version: config.version(),
       name: 'CircuFi Backend',
       description: 'AI-Powered Trust Infrastructure for Cooperative Savings',
     },

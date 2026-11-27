@@ -3,6 +3,7 @@ module.exports = {
   testEnvironment: 'node',
   silent: true,
   roots: ['<rootDir>/tests', '<rootDir>/src'],
+  setupFiles: ['<rootDir>/tests/setup.ts'],
   testMatch: ['**/*.test.ts', '**/*.spec.ts'],
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
   transform: {

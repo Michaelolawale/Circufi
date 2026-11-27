@@ -46,11 +46,31 @@ describe('Auth API', () => {
       expect(res.body.error.code).toBe('VALIDATION_ERROR');
     });
 
-    it('rejects a duplicate phone number', async () => {
+    it('rejects a phone number that is already VERIFIED, with a readable message', async () => {
       const body = { phoneNumber: '+2347012345670', displayName: 'Test User' };
       await request(app).post('/api/v1/auth/register').send(body).expect(201);
+      await request(app).post('/api/v1/auth/verify').send({ phoneNumber: body.phoneNumber, code: OTP }).expect(200);
+
       const res = await request(app).post('/api/v1/auth/register').send(body);
       expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe('PHONE_NUMBER_ALREADY_EXISTS');
+      expect(res.body.error.message).toMatch(/already registered.*log in/i);
+    });
+
+    it('lets an UNVERIFIED registration be resumed with the same number (no more "already exists")', async () => {
+      const first = await request(app)
+        .post('/api/v1/auth/register')
+        .send({ phoneNumber: '+2347012345670', displayName: 'Old Name' })
+        .expect(201);
+      const second = await request(app)
+        .post('/api/v1/auth/register')
+        .send({ phoneNumber: '+2347012345670', displayName: 'New Name', email: 'new@example.com' });
+
+      expect(second.status).toBe(201);
+      expect(second.body.data.resumed).toBe(true);
+      expect(second.body.data.userId).toBe(first.body.data.userId); // same account, not a duplicate
+      expect(db.users.size).toBe(1);
+      expect((await db.getUserByPhone('+2347012345670')).displayName).toBe('New Name');
     });
   });
 
@@ -67,11 +87,11 @@ describe('Auth API', () => {
       expect((await db.getUserByPhone(phoneNumber)).verificationStatus).toBe('verified');
     });
 
-    it('rejects a wrong code and locks out after three attempts', async () => {
+    it('rejects a wrong code and locks out after five attempts', async () => {
       const phoneNumber = '+2347012345672';
       await request(app).post('/api/v1/auth/register').send({ phoneNumber, displayName: 'Test' });
 
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 5; i++) {
         const res = await request(app).post('/api/v1/auth/verify').send({ phoneNumber, code: '000000' });
         expect(res.status).toBe(400);
         expect(res.body.error.code).toBe('INVALID_VERIFICATION_CODE');
@@ -84,6 +104,25 @@ describe('Auth API', () => {
       const res = await request(app).post('/api/v1/auth/verify').send({ phoneNumber: '+2347012345679', code: OTP });
       expect(res.status).toBe(400);
       expect(res.body.error.code).toBe('NO_VERIFICATION_CODE_SENT');
+    });
+  });
+
+  describe('POST /api/v1/auth/login', () => {
+    it('sends a code to a verified account, which can then log in', async () => {
+      const phoneNumber = '+2347012345680';
+      await request(app).post('/api/v1/auth/register').send({ phoneNumber, displayName: 'Returning' });
+      await request(app).post('/api/v1/auth/verify').send({ phoneNumber, code: OTP }).expect(200);
+
+      await request(app).post('/api/v1/auth/login').send({ phoneNumber }).expect(200);
+      const login = await request(app).post('/api/v1/auth/verify').send({ phoneNumber, code: OTP });
+      expect(login.status).toBe(200);
+      expect(login.body.data.user.displayName).toBe('Returning');
+    });
+
+    it('answers 404 with a readable message for an unknown number', async () => {
+      const res = await request(app).post('/api/v1/auth/login').send({ phoneNumber: '+2347099999990' });
+      expect(res.status).toBe(404);
+      expect(res.body.error.message).toMatch(/sign up/i);
     });
   });
 

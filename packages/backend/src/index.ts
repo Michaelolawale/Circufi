@@ -4,104 +4,91 @@
 
 import 'dotenv/config';
 import app from './app';
-import { ollamaAIService } from './services/ollamaAIService';
+import { aiService } from './services/aiService';
+import { smsStatus } from './services/smsService';
+import { config, getAppEnv, getOtpConfig, getTestOtpConfig, isProduction } from './config';
+import { logger, errorToObject } from './utils/logger';
 
 const PORT = process.env.PORT || 5000;
 const NODE_ENV = process.env.NODE_ENV || 'development';
 
-const server = app.listen(PORT, async () => {
-  console.log(`
-╔═══════════════════════════════════════════════════════════╗
-║                                                           ║
-║              CircuFi - Backend Server Started            ║
-║                                                           ║
-╚═══════════════════════════════════════════════════════════╝
+/** Logs the effective configuration once and flags anything that would break sign-in. */
+function startupChecks() {
+  const sms = smsStatus();
+  const testOtp = getTestOtpConfig();
+  const otp = getOtpConfig();
+  const ai = aiService.describe();
+  const problems: string[] = [];
 
-🚀 Server is running on port ${PORT}
-📡 Environment: ${NODE_ENV}
-🔗 Base URL: http://localhost:${PORT}/api/v1
+  if (!sms.configured && !testOtp.active) {
+    problems.push(
+      'No way to deliver one-time codes: set SMS_PROVIDER with its credentials (twilio | africastalking | termii), ' +
+        'or on a staging deployment set APP_ENV=staging, TEST_OTP_ENABLED=true, TEST_OTP_CODE and TEST_OTP_PHONES. ' +
+        'Sign-up and login will answer 503 until one of these is in place.'
+    );
+  }
+  if (testOtp.refusedReason) problems.push(`Test OTP refused: ${testOtp.refusedReason}`);
+  if (isProduction() && !process.env.JWT_SECRET) problems.push('JWT_SECRET is not set: tokens cannot be signed');
+  for (const name of ['FIREBASE_PROJECT_ID', 'FIREBASE_CLIENT_EMAIL', 'FIREBASE_PRIVATE_KEY', 'FIREBASE_DATABASE_URL']) {
+    if (!process.env[name]) problems.push(`${name} is not set: the database is unreachable`);
+  }
+  if (!process.env.CORS_ORIGIN && isProduction()) problems.push('CORS_ORIGIN is not set: the browser frontend will be blocked');
 
-✅ Available Endpoints:
-  - POST   /api/v1/auth/register          - Register new user
-  - POST   /api/v1/auth/verify            - Verify phone with OTP
-  - POST   /api/v1/auth/resend            - Resend verification code
-  - GET    /api/v1/users/:userId          - Get user profile
-  - PUT    /api/v1/users/:userId          - Update user profile
-  - POST   /api/v1/groups                 - Create new group
-  - GET    /api/v1/groups                 - List user's groups
-  - GET    /api/v1/groups/:groupId        - Get group details
-  - PUT    /api/v1/groups/:groupId        - Update group
-  - POST   /api/v1/groups/:groupId/members         - Add member (admin)
-  - POST   /api/v1/groups/:groupId/join            - Join a circle
-  - GET    /api/v1/groups/:groupId/members         - List members
-  - GET    /api/v1/groups/code/:code               - Look up circle by invite code
-  - POST   /api/v1/groups/:groupId/rotation/advance - Advance rotation (admin)
-  - DELETE /api/v1/groups/:groupId/members/:userId - Remove member
-  - GET    /api/v1/groups/:groupId/health          - Group health score
-  - GET    /api/v1/groups/:groupId/rotation        - Rotation details
-  - POST   /api/v1/contributions                    - Log contribution
-  - GET    /api/v1/contributions/:groupId           - Get contributions
-  - PUT    /api/v1/contributions/:id                - Update contribution
-  - POST   /api/v1/contributions/:id/verify         - Verify contribution
-  - GET    /api/v1/reputation/:userId               - Get reputation
-  - GET    /api/v1/reputation/:userId/events        - Get reputation events
-  - GET    /api/v1/notifications/:userId            - List notifications
-  - PUT    /api/v1/notifications/:userId/mark-read  - Mark notifications as read
-  - POST   /api/v1/chat/message                      - Send chat message
-  - GET    /api/v1/chat/sessions                     - List chat sessions
-  - GET    /api/v1/chat/sessions/:id                 - Get chat session
-  - GET    /api/v1/chat/health                       - Check AI service
+  logger.info('server.started', {
+    version: config.version(),
+    port: Number(PORT),
+    nodeEnv: NODE_ENV,
+    appEnv: getAppEnv(),
+    baseUrl: `/api/${process.env.API_VERSION || 'v1'}`,
+  });
+  logger.info('config.sms', { provider: sms.provider, configured: sms.configured, note: sms.note });
+  logger.info('config.otp', {
+    ttlMinutes: otp.ttlMs / 60000,
+    maxAttempts: otp.maxAttempts,
+    resendCooldownSec: otp.resendCooldownSec,
+    maxSendsPerHour: otp.maxSendsPerHour,
+    testOtpActive: testOtp.active,
+    testOtpAllowList: testOtp.phones.length,
+  });
+  logger.info('config.ai', ai as unknown as Record<string, unknown>);
+  problems.forEach((p) => logger.error('config.problem', { problem: p }));
+}
 
-🔌 AI Integration:
-  - LLM Provider: Ollama (${process.env.OLLAMA_MODEL || 'mistral'})
-  - API URL: ${process.env.OLLAMA_API_URL || 'http://localhost:11434'}
-  
-  `);
+const server = app.listen(PORT, () => {
+  startupChecks();
 
-  // Check Ollama connection
+  // One short, non-blocking probe of the selected AI provider. Never throws, never repeats.
   setTimeout(async () => {
-    try {
-      const isHealthy = await ollamaAIService.healthCheck();
-      if (isHealthy) {
-        console.log('✅ Ollama AI service is healthy');
-        const models = await ollamaAIService.getAvailableModels();
-        console.log(`📚 Available models: ${models.join(', ')}`);
-      } else {
-        console.warn('⚠️  Ollama AI service is not available yet');
-        console.warn('   Make sure Ollama is running: ollama serve');
-      }
-    } catch (error) {
-      console.warn('⚠️  Could not connect to Ollama');
-      console.warn('   To use AI features, start Ollama with: ollama serve');
-    }
+    const info = aiService.describe();
+    if (info.provider === 'none') return logger.info('ai.disabled', { hint: 'set OPENAI_API_KEY (or OLLAMA_API_URL) to enable the assistant' });
+    const health = await aiService.healthCheck();
+    if (health.ok) logger.info('ai.healthy', { provider: health.provider, model: health.model });
+    else logger.warn('ai.unavailable', { provider: health.provider, model: health.model, detail: health.detail });
   }, 1000);
 });
 
 // Graceful shutdown
-process.on('SIGTERM', () => {
-  console.log('SIGTERM signal received: closing HTTP server');
-  server.close(() => {
-    console.log('HTTP server closed');
-    process.exit(0);
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(signal, () => {
+    logger.info('server.shutdown', { signal });
+    server.close(() => {
+      logger.info('server.closed');
+      process.exit(0);
+    });
+    // Do not hang forever on keep-alive sockets
+    setTimeout(() => process.exit(0), 10000).unref();
   });
-});
+}
 
-process.on('SIGINT', () => {
-  console.log('SIGINT signal received: closing HTTP server');
-  server.close(() => {
-    console.log('HTTP server closed');
-    process.exit(0);
-  });
+// A bug in one request must not take the whole API (and its logs) down with it.
+process.on('unhandledRejection', (reason) => {
+  logger.error('process.unhandled_rejection', errorToObject(reason));
 });
 
 process.on('uncaughtException', (error) => {
-  console.error('Uncaught Exception:', error);
-  process.exit(1);
-});
-
-process.on('unhandledRejection', (reason, promise) => {
-  console.error('Unhandled Rejection at:', promise, 'reason:', reason);
-  process.exit(1);
+  logger.error('process.uncaught_exception', { ...errorToObject(error), stack: error.stack });
+  // State may be corrupt after a synchronous throw: exit and let the platform restart the instance
+  setTimeout(() => process.exit(1), 100).unref();
 });
 
 export default server;

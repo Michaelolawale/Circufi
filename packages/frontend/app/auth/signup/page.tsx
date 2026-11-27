@@ -7,7 +7,7 @@ import { AuthLayout } from '@/components/auth/AuthLayout'
 import { Button } from '@/components/ui/Button'
 import { PhoneInput, OTPInput } from '@/components/ui/Input'
 import { Divider } from '@/components/ui/index'
-import { isValidPhone } from '@/lib/utils'
+import { isValidPhone, parseApiError } from '@/lib/utils'
 
 const SIGNUP_IMAGE = 'https://images.unsplash.com/photo-1541963463532-d68292c34b19?w=1200&h=1600&fit=crop&crop=center'
 
@@ -42,9 +42,11 @@ export default function SignupPage() {
     const [email, setEmail] = useState('')
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState('')
+    const [errorCode, setErrorCode] = useState('')
 
     const handleRegister = async () => {
         setError('')
+        setErrorCode('')
         setLoading(true)
         try {
             await api.post('/v1/auth/register', {
@@ -53,8 +55,10 @@ export default function SignupPage() {
                 email: email || undefined
             })
             router.push(`/auth/verify?phone=${encodeURIComponent(phone)}`)
-        } catch (err: any) {
-            setError(err.response?.data?.error?.message || 'Registration failed')
+        } catch (err) {
+            const info = parseApiError(err, 'Registration failed. Please try again.')
+            setError(info.message)
+            setErrorCode(info.code || '')
         } finally {
             setLoading(false)
         }
@@ -77,6 +81,11 @@ export default function SignupPage() {
             {error && (
                 <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg">
                     <p className="text-sm text-red-600">{error}</p>
+                    {errorCode === 'PHONE_NUMBER_ALREADY_EXISTS' && (
+                        <Link href="/auth/login" className="text-sm font-semibold text-[#00A07A] hover:underline">
+                            Go to login →
+                        </Link>
+                    )}
                 </div>
             )}
 
@@ -121,6 +130,11 @@ export default function SignupPage() {
             {error && (
                 <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg">
                     <p className="text-sm text-red-600">{error}</p>
+                    {errorCode === 'PHONE_NUMBER_ALREADY_EXISTS' && (
+                        <Link href="/auth/login" className="text-sm font-semibold text-[#00A07A] hover:underline">
+                            Go to login →
+                        </Link>
+                    )}
                 </div>
             )}
 

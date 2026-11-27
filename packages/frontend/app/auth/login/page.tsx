@@ -8,7 +8,8 @@ import { AuthLayout } from '@/components/auth/AuthLayout'
 import { Button } from '@/components/ui/Button'
 import { PhoneInput, OTPInput } from '@/components/ui/Input'
 import { Divider } from '@/components/ui/index'
-import { isValidPhone } from '@/lib/utils'
+import { isValidPhone, parseApiError } from '@/lib/utils'
+import { useCooldown } from '@/lib/useCooldown'
 
 const LOGIN_IMAGE = 'https://images.unsplash.com/photo-1509099836639-18ba1795216d?w=1200&h=1600&fit=crop&crop=center'
 
@@ -45,16 +46,30 @@ export default function LoginPage() {
     const [otp, setOtp] = useState(Array(6).fill(''))
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState('')
+    const [notice, setNotice] = useState('')
+    const cooldown = useCooldown()
 
     const handleSendCode = async () => {
         setError('')
+        setNotice('')
         setLoading(true)
         try {
-            // For login, we just send OTP to existing user
-            await api.post('/v1/auth/resend', { phoneNumber: phone })
+            // Sends a one-time code to an existing account (SMS)
+            await api.post('/v1/auth/login', { phoneNumber: phone })
+            setOtp(Array(6).fill(''))
             setStep('otp')
-        } catch (err: any) {
-            setError(err.response?.data?.error?.message || 'Failed to send code. User may not exist.')
+            setNotice('A new code was sent.')
+            cooldown.start(60)
+        } catch (err) {
+            const info = parseApiError(err, 'Failed to send the code. Please try again.')
+            if (info.code === 'OTP_RATE_LIMITED') {
+                // A code was sent a moment ago and is still valid: let the person enter it
+                setStep('otp')
+                setNotice(info.message)
+            } else {
+                setError(info.message)
+            }
+            if (info.retryAfter) cooldown.start(info.retryAfter)
         } finally {
             setLoading(false)
         }
@@ -73,8 +88,8 @@ export default function LoginPage() {
                 login(token, user)
                 router.push('/dashboard')
             }
-        } catch (err: any) {
-            setError(err.response?.data?.error?.message || 'Verification failed')
+        } catch (err) {
+            setError(parseApiError(err, 'Verification failed').message)
         } finally {
             setLoading(false)
         }
@@ -147,11 +162,13 @@ export default function LoginPage() {
 
             <div className="flex flex-col gap-5">
                 <OTPInput value={otp} onChange={setOtp} />
+                {notice && !error && <p className="text-xs text-[#00A07A] text-center">{notice}</p>}
                 <button
                     onClick={handleSendCode}
-                    className="text-sm text-[#8A91A0] hover:text-[#0A1628] underline underline-offset-2 text-center"
+                    disabled={cooldown.active || loading}
+                    className="text-sm text-[#8A91A0] hover:text-[#0A1628] underline underline-offset-2 text-center disabled:opacity-50 disabled:no-underline"
                 >
-                    I didn't receive a code
+                    {cooldown.active ? `Resend code in ${cooldown.left}s` : "I didn't receive a code"}
                 </button>
                 <Button fullWidth size="lg" loading={loading} disabled={otp.some(v => !v)} onClick={handleVerify}>
                     Verify

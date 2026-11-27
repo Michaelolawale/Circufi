@@ -11,11 +11,15 @@ npm run build && npm start
 
 | Path | Role |
 |---|---|
-| `src/app.ts` | Express app: CORS, JSON parsing, route mounting under `/api/v1`, error handling |
-| `src/index.ts` | HTTP server, startup banner, Ollama health probe, graceful shutdown |
+| `src/app.ts` | Express app: request logger, CORS, JSON parsing, route mounting under `/api/v1`, `/health` diagnostics, error handling |
+| `src/index.ts` | HTTP server, start-up configuration report, one AI-provider probe, graceful shutdown |
+| `src/config/index.ts` | Stage (`APP_ENV`), OTP limits, test-OTP rules, AI provider resolution |
 | `src/routes/` | One router per resource (auth, users, groups, contributions, reputation, chat, notifications) |
 | `src/services/firebaseService.ts` | All Realtime Database access; initialised lazily on first use |
-| `src/services/authService.ts` | Registration, OTP verification, JWT creation / verification |
+| `src/services/authService.ts` | Registration state, OTP issue / verify (hashed, persistent, rate-limited), JWT |
+| `src/services/smsService.ts` | SMS providers: Twilio, Africa's Talking, Termii, console (dev) |
 | `src/services/reputationService.ts` | Trust score, circle health, reputation events |
-| `src/services/ollamaAIService.ts` | Context-aware chat on top of Ollama |
+| `src/services/aiService.ts` | Context-aware chat on top of OpenAI or Ollama |
+| `src/middleware/requestLogger.ts`, `rateLimit.ts` | Access log + request id; per-IP limiter |
+| `src/utils/logger.ts` | Structured logger (masking, redaction) |
 | `tests/helpers/inMemoryFirebase.ts` | In-memory stand-in for the database layer used by the API tests |

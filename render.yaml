@@ -1,0 +1,27 @@
+# Render blueprint (optional): New + > Blueprint, point it at this repository.
+# Secrets are declared with `sync: false` and must be filled in the Render dashboard.
+services:
+  - type: web
+    name: circufi-api
+    runtime: docker
+    dockerfilePath: ./packages/backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - { key: NODE_ENV, value: production }
+      - { key: APP_ENV, value: production }          # use "staging" for a test deployment
+      - { key: CORS_ORIGIN, sync: false }             # exact URL of the frontend
+      - { key: JWT_SECRET, generateValue: true }
+      - { key: FIREBASE_PROJECT_ID, sync: false }
+      - { key: FIREBASE_CLIENT_EMAIL, sync: false }
+      - { key: FIREBASE_PRIVATE_KEY, sync: false }
+      - { key: FIREBASE_DATABASE_URL, sync: false }
+      # --- one-time codes: choose a provider and fill ITS variables ---
+      - { key: SMS_PROVIDER, value: twilio }          # twilio | africastalking | termii
+      - { key: TWILIO_ACCOUNT_SID, sync: false }
+      - { key: TWILIO_AUTH_TOKEN, sync: false }
+      - { key: TWILIO_MESSAGING_SERVICE_SID, sync: false }
+      # --- AI assistant (OpenAI) ---
+      - { key: AI_PROVIDER, value: openai }
+      - { key: OPENAI_API_KEY, sync: false }
+      - { key: OPENAI_MODEL, value: gpt-4o-mini }
